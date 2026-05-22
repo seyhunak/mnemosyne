@@ -1,0 +1,11 @@
+[project]
+name = "mnemosyne"
+version = "0.1.0"
+description = "Local-first Obsidian memory layer for AI agents"
+authors = [{name = "open-source"}]
+dependencies = [
+    "pyyaml"
+]
+
+[project.scripts]
+mnemosyne = "mnemosyne.cli.main:main"
