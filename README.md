@@ -1,6 +1,6 @@
 # Mnemosyne
 
-![Mnemosyne logo](/assets/logo.png)
+![Mnemosyne — local-first memory for AI agents](assets/hero.gif)
 
 **Local-first AI memory layer. Plain markdown. Obsidian-native. Zero infrastructure.**
 
@@ -163,6 +163,18 @@ Search results carry `path`, `title`, `tags`, `score` (1.0 = best hit), `snippet
 
 ### Framework integrations
 
+Every example below uses one shared helper. **Never pass raw user text as a note name** — `/` silently creates nested directories, `../` relocates the note elsewhere in the vault, and an all-punctuation message collapses to the parent directory name and overwrites it:
+
+```python
+import re
+from datetime import date
+
+def note_name(prefix: str, text: str) -> str:
+    """Turn arbitrary text into a safe, readable, collision-resistant note name."""
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60]
+    return f"{prefix}/{date.today()}-{slug or 'untitled'}"
+```
+
 <details>
 <summary><strong>LangChain / LangGraph</strong></summary>
 
@@ -178,7 +190,7 @@ memory = MemoryEngine("~/my-memory")
 @tool
 def save_memory(content: str, title: str) -> str:
     """Save important information to long-term memory."""
-    memory.save(f"langchain/{title}", content)
+    memory.save(note_name("langchain", title), content)
     return f"Saved to memory: {title}"
 
 @tool
@@ -209,21 +221,27 @@ executor.invoke({"input": "What's our API rate limit?"})
 
 ```python
 from crewai import Agent, Task, Crew
+from crewai.tools import tool
 from mnemosyne import MemoryEngine
 
 memory = MemoryEngine("~/my-memory")
 
-def save_to_memory(content: str, note_name: str) -> str:
-    memory.save(f"crewai/{note_name}", content)
-    return f"Saved to vault: crewai/{note_name}"
+@tool("save_to_memory")
+def save_to_memory(title: str, content: str) -> str:
+    """Save a finding to long-term memory so later tasks and runs can recall it."""
+    saved = memory.save(note_name("crewai", title), content)
+    return f"Saved to vault: {saved['path']}"
 
+@tool("recall_from_memory")
 def recall_from_memory(query: str) -> str:
+    """Search long-term memory for relevant context before starting work."""
     return memory.recall(query) or "No relevant memories found."
 
 researcher = Agent(
     role="Research Analyst",
     goal="Analyze data and save findings for future reference",
     backstory="You save all research findings to persistent memory.",
+    tools=[save_to_memory, recall_from_memory],   # without this the agent cannot call them
     verbose=True,
 )
 
@@ -252,15 +270,25 @@ memory = MemoryEngine("~/my-memory")
 def chat_with_memory(user_message: str) -> str:
     context = memory.recall(user_message)
 
-    response = client.messages.create(
-        model="claude-sonnet-4-5",
-        max_tokens=1024,
-        system=f"Context from past sessions:\n{context}" if context else "",
-        messages=[{"role": "user", "content": user_message}],
-    )
-    answer = response.content[0].text
+    kwargs = {}
+    if context:
+        kwargs["system"] = f"Context from past sessions:\n{context}"
 
-    memory.save(f"anthropic/{user_message[:50]}", f"Q: {user_message}\n\nA: {answer}")
+    response = client.messages.create(
+        model="claude-opus-5",
+        max_tokens=16000,
+        messages=[{"role": "user", "content": user_message}],
+        **kwargs,
+    )
+
+    if response.stop_reason == "refusal":
+        return "The model declined this request."
+
+    # Thinking is on by default, so content[0] is often a ThinkingBlock —
+    # indexing it blindly raises AttributeError. Select the text block.
+    answer = next(b.text for b in response.content if b.type == "text")
+
+    memory.save(note_name("anthropic", user_message), f"Q: {user_message}\n\nA: {answer}")
     return answer
 ```
 
@@ -288,7 +316,7 @@ def chat_with_memory(user_message: str) -> str:
     )
     answer = response.choices[0].message.content
 
-    memory.save(f"openai/{user_message[:50]}", f"Q: {user_message}\n\nA: {answer}")
+    memory.save(note_name("openai", user_message), f"Q: {user_message}\n\nA: {answer}")
     return answer
 ```
 
@@ -311,7 +339,7 @@ def chat_with_memory(user_message: str) -> str:
         f"Context from past sessions:\n{context}\n\n{user_message}"
     ).text
 
-    memory.save(f"gemini/{user_message[:50]}", f"Q: {user_message}\n\nA: {answer}")
+    memory.save(note_name("gemini", user_message), f"Q: {user_message}\n\nA: {answer}")
     return answer
 ```
 
@@ -342,7 +370,7 @@ def chat_with_memory(user_message: str) -> str:
     })
     answer = response.json()["message"]["content"]
 
-    memory.save(f"ollama/{user_message[:50]}", f"Q: {user_message}\n\nA: {answer}")
+    memory.save(note_name("ollama", user_message), f"Q: {user_message}\n\nA: {answer}")
     return answer
 ```
 
@@ -353,20 +381,20 @@ def chat_with_memory(user_message: str) -> str:
 
 ```python
 from agno.agent import Agent
-from agno.models.openai import OpenChat
+from agno.models.openai import OpenAIChat
 from mnemosyne import MemoryEngine
 
 memory = MemoryEngine("~/my-memory")
 
 def save_to_memory(content: str, title: str) -> str:
-    memory.save(f"agno/{title}", content)
+    memory.save(note_name("agno", title), content)
     return f"Saved: {title}"
 
 def search_memory(query: str) -> str:
     return memory.recall(query) or "No memories found."
 
 agent = Agent(
-    model=OpenChat(id="gpt-4o"),
+    model=OpenAIChat(id="gpt-4o"),
     tools=[save_to_memory, search_memory],
     instructions="Use search_memory for context. Use save_to_memory to store findings.",
 )
@@ -375,7 +403,16 @@ agent.run("Save this finding: our deploy pipeline uses GitHub Actions")
 agent.run("What does our deploy pipeline use?")
 ```
 
-The same two functions work as `smolagents` tools — pass them to `CodeAgent(tools=[...])`.
+For `smolagents`, the same two functions need its own decorator — `CodeAgent` rejects undecorated callables:
+
+```python
+from smolagents import CodeAgent, InferenceClientModel, tool
+
+save_to_memory = tool(save_to_memory)
+search_memory = tool(search_memory)
+
+agent = CodeAgent(model=InferenceClientModel(), tools=[save_to_memory, search_memory])
+```
 
 </details>
 
@@ -406,7 +443,10 @@ pytest                     # full suite
 pytest tests/test_mcp.py   # one file
 pytest -k backlinks        # one test
 ruff check mnemosyne tests
+python examples/memory_roundtrip.py   # end-to-end store / retrieve / search check
 ```
+
+The banner is generated, not hand-drawn — `pip install pillow && python assets/generate_hero.py` re-renders `assets/hero.gif` deterministically from the palette in `assets/logo.png`.
 
 ## License
 
