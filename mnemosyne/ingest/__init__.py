@@ -1,1 +1,5 @@
-# Ingest package initializer
+"""Vault ingestion."""
+
+from .ingest import IngestedVault
+
+__all__ = ["IngestedVault"]

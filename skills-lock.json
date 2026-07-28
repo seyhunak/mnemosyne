@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "mnemosyne": {
+      "source": "seyhunak/mnemosyne",
+      "sourceType": "github",
+      "skillPath": "skills/mnemosyne/SKILL.md",
+      "computedHash": "f6d59dabbe8c1eafbc69546731b1bcc3651c5e199f81f09e97cbcbef8aa9e6c2"
+    }
+  }
+}

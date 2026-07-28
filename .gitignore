@@ -5,3 +5,14 @@ venv/
 dist/
 build/
 *.egg-info/
+.agents/
+video/
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+
+# Local vault + index (never commit someone's memory)
+.mnemosyne/
+*.db
+*.db-wal
+*.db-shm
